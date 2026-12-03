@@ -36,7 +36,12 @@ function allowed(p: string, uuid: string): boolean {
   return p.startsWith(`brain/${uuid}/`) || /^conversations\/[0-9a-f-]{36}\.(db|db-wal|db-shm|pb)$/i.test(p) && p.startsWith(`conversations/${uuid}.`);
 }
 
-export async function importPackage(root: string, buf: Buffer, autoBackup: boolean): Promise<ImportResult> {
+export async function importPackage(
+  root: string,
+  buf: Buffer,
+  autoBackup: boolean,
+  currentWorkspaceUri?: string
+): Promise<ImportResult> {
   const { zip, manifest } = await readManifest(buf);
   const uuid = manifest.uuid.toLowerCase();
   assertChatClosed(root, uuid);
@@ -82,17 +87,18 @@ export async function importPackage(root: string, buf: Buffer, autoBackup: boole
   const title = manifest.title || manifest.name;
   const modified = new Date(manifest.modifiedAt);
   const stepCount = typeof manifest.summaryRow?.step_count === 'number' ? manifest.summaryRow.step_count : 1;
+  const workspaceUri = currentWorkspaceUri || manifest.workspaceUri;
 
   upsertHubProto(root, uuid, {
     title,
     stepCount,
     modified,
-    workspaceUri: manifest.workspaceUri
+    workspaceUri
   });
 
   const index = await upsertSummary(root, uuid, manifest.summaryRow, {
     title,
-    workspaceUri: manifest.workspaceUri,
+    workspaceUri,
     modified
   });
   void repoFromUri;

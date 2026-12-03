@@ -120,20 +120,25 @@ export class SyncEngine {
 
   private async doDownload(remote: DriveChat): Promise<void> {
     assertChatClosed(this.root(), remote.uuid); // rifiuta se la chat è aperta
+    const currentWs = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
     const res = await this.progress(`Download "${remote.name}"…`, async () => {
       const buf = await this.drive.download(remote.id);
-      const r = await importPackage(this.root(), buf, this.cfg().get<boolean>('autoBackupBeforeOverwrite', true));
+      const r = await importPackage(this.root(), buf, this.cfg().get<boolean>('autoBackupBeforeOverwrite', true), currentWs);
       await this.setLink(remote.uuid, { fileId: remote.id, hash: r.manifest.contentHash, name: remote.name });
       return r;
     });
     const note =
       res.index === 'updated'
-        ? 'Indice aggiornato.'
-        : res.index === 'deferred'
-          ? "Indice non modificato (database in uso): riavvia l'IDE per vederla nella sidebar."
-          : "Indice non trovato: riavvia l'IDE.";
-    vscode.window.showInformationMessage(`Chat "${remote.name}" importata. ${note}${res.backup ? ' Backup: ' + res.backup : ''}`);
+        ? 'Indice (.pb e .db) aggiornato.'
+        : 'Indice .pb aggiornato (il daemon tiene aperto .db: ricarica o riavvia l\'IDE se non appare subito).';
     this.onChange();
+    const action = await vscode.window.showInformationMessage(
+      `Chat "${remote.name}" importata. ${note}${res.backup ? ' Backup: ' + res.backup : ''}`,
+      'Ricarica finestra'
+    );
+    if (action === 'Ricarica finestra') {
+      await vscode.commands.executeCommand('workbench.action.reloadWindow');
+    }
   }
 
   /** Up & Down automatico tramite UUID (nessuna richiesta di nome se già collegata). */
