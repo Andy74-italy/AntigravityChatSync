@@ -69,6 +69,10 @@ export function activate(ctx: vscode.ExtensionContext) {
     refresh();
   });
   reg('chatSync.refresh', async () => refresh());
+  reg('chatSync.repairIndex', async () => {
+    const n = await engine.repairIndex();
+    vscode.window.showInformationMessage(n > 0 ? `Reindicizzate ${n} chat in agyhub_summaries_proto.pb.` : 'Indice già allineato: nessuna chat mancante.');
+  });
   reg('chatSync.upload', async (node?: unknown) => {
     const u = uuidOf(node);
     const chat = u ? (await import('./local/chatScanner')).scanLocalChats(engine.root()).then((l) => l.find((c) => c.uuid === u)) : engine.pickLocal('Scegli la chat da caricare');
@@ -97,6 +101,7 @@ export function activate(ctx: vscode.ExtensionContext) {
       { label: '$(cloud-upload) Carica chat…', cmd: 'chatSync.upload' },
       { label: '$(cloud-download) Scarica chat da Drive…', cmd: 'chatSync.download' },
       { label: '$(sign-in) Login Google Drive', cmd: 'chatSync.login' },
+      { label: '$(refresh) Ripara indice chat locali (.pb)', cmd: 'chatSync.repairIndex' },
       { label: '$(file) Importa credenziali da JSON', cmd: 'chatSync.importCredentialsJson' },
       { label: '$(key) Configura credenziali OAuth', cmd: 'chatSync.configureCredentials' },
       { label: '$(sign-out) Logout', cmd: 'chatSync.logout' }

@@ -8,13 +8,16 @@ export function geminiHome(): string {
   return path.join(os.homedir(), '.gemini');
 }
 
-/** Radice dati: override > ~/.gemini/antigravity-ide > ~/.gemini/antigravity */
+/** Radice dati: override > ~/.gemini/antigravity > ~/.gemini/antigravity-ide */
 export function resolveRoot(override?: string): string {
   if (override && override.trim()) {
     return override.trim();
   }
-  const ide = path.join(geminiHome(), 'antigravity-ide');
-  return fs.existsSync(ide) ? ide : path.join(geminiHome(), 'antigravity');
+  const ag = path.join(geminiHome(), 'antigravity');
+  if (fs.existsSync(ag)) {
+    return ag;
+  }
+  return path.join(geminiHome(), 'antigravity-ide');
 }
 
 export const convDir = (root: string) => path.join(root, 'conversations');

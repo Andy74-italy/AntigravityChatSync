@@ -1,4 +1,6 @@
-import { UUID_RE } from '../paths';
+import * as fs from 'fs';
+import { hubProtoPath, UUID_RE } from '../paths';
+import { atomicWrite } from './lockGuard';
 
 /** Lettore protobuf minimale (nessuna dipendenza), sufficiente per agyhub_summaries_proto.pb. */
 interface Field {
@@ -112,4 +114,80 @@ export function parseHubProto(buf: Buffer): Map<string, HubEntry> {
   };
   walk(buf, 0);
   return out;
+}
+
+function encodeVarint(n: number): Buffer {
+  const bytes: number[] = [];
+  let v = Math.max(0, Math.floor(n));
+  while (v >= 0x80) {
+    bytes.push((v & 0x7f) | 0x80);
+    v = Math.floor(v / 128);
+  }
+  bytes.push(v);
+  return Buffer.from(bytes);
+}
+
+function encodeTag(fieldNumber: number, wireType: number): Buffer {
+  return encodeVarint(fieldNumber * 8 + wireType);
+}
+
+function encodeBytes(fieldNumber: number, data: Buffer): Buffer {
+  return Buffer.concat([encodeTag(fieldNumber, 2), encodeVarint(data.length), data]);
+}
+
+function encodeString(fieldNumber: number, s: string): Buffer {
+  return encodeBytes(fieldNumber, Buffer.from(s, 'utf8'));
+}
+
+function encodeVarintField(fieldNumber: number, n: number): Buffer {
+  return Buffer.concat([encodeTag(fieldNumber, 0), encodeVarint(n)]);
+}
+
+function encodeHubEntry(uuid: string, entry: { title: string; stepCount?: number; modified: Date; workspaceUri?: string }): Buffer {
+  const sec = Math.floor(entry.modified.getTime() / 1000);
+  const ts = encodeVarintField(1, sec);
+  const summaryParts: Buffer[] = [
+    encodeString(1, entry.title || `Chat ${uuid.slice(0, 8)}`),
+    encodeVarintField(2, entry.stepCount ?? 1),
+    encodeBytes(3, ts)
+  ];
+  if (entry.workspaceUri) {
+    summaryParts.push(encodeBytes(9, encodeString(1, entry.workspaceUri)));
+  }
+  const inner = Buffer.concat([encodeString(1, uuid.toLowerCase()), encodeBytes(2, Buffer.concat(summaryParts))]);
+  return encodeBytes(1, inner);
+}
+
+/**
+ * Aggiorna o inserisce un'entry in agyhub_summaries_proto.pb facendo prima un backup (.bak).
+ */
+export function upsertHubProto(
+  root: string,
+  uuid: string,
+  entry: { title: string; stepCount?: number; modified: Date; workspaceUri?: string }
+): void {
+  const file = hubProtoPath(root);
+  const targetUuid = uuid.toLowerCase();
+  const keptChunks: Buffer[] = [];
+
+  if (fs.existsSync(file)) {
+    const raw = fs.readFileSync(file);
+    fs.copyFileSync(file, `${file}.bak`);
+    const topFields = readFields(raw);
+    if (topFields) {
+      for (const f of topFields) {
+        if (f.w === 2 && Buffer.isBuffer(f.v)) {
+          if (f.v.toString('latin1').toLowerCase().includes(targetUuid)) {
+            continue; // rimuove la vecchia entry per lo stesso UUID
+          }
+          keptChunks.push(encodeBytes(f.n, f.v));
+        } else if (f.w === 0 && typeof f.v === 'number') {
+          keptChunks.push(encodeVarintField(f.n, f.v));
+        }
+      }
+    }
+  }
+
+  keptChunks.push(encodeHubEntry(targetUuid, entry));
+  atomicWrite(file, Buffer.concat(keptChunks));
 }

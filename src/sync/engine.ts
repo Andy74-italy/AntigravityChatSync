@@ -2,7 +2,10 @@ import * as vscode from 'vscode';
 import { DriveChat, DriveService } from '../drive/driveClient';
 import { archiveName } from '../drive/naming';
 import { LocalChat, scanLocalChats } from '../local/chatScanner';
+import { parseHubProto, upsertHubProto } from '../local/hubProto';
 import { assertChatClosed } from '../local/lockGuard';
+import { upsertSummary } from '../local/summaryIndex';
+import { hubProtoPath } from '../paths';
 import { buildPackage, computeLocalHash } from '../pack/pack';
 import { importPackage } from '../pack/unpack';
 import { resolveRoot } from '../paths';
@@ -170,5 +173,42 @@ export class SyncEngine {
 
   async syncByUuid(uuid: string): Promise<void> {
     return this.sync(await this.findLocal(uuid));
+  }
+
+  /** Reindicizza in agyhub_summaries_proto.pb tutte le chat locali mancanti dal .pb. */
+  async repairIndex(): Promise<number> {
+    const root = this.root();
+    const chats = await scanLocalChats(root);
+    let existing = new Set<string>();
+    try {
+      const fs = await import('fs');
+      if (fs.existsSync(hubProtoPath(root))) {
+        existing = new Set(parseHubProto(fs.readFileSync(hubProtoPath(root))).keys());
+      }
+    } catch {
+      /* proto assente o illeggibile */
+    }
+    const currentWs = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
+    let count = 0;
+    for (const c of chats) {
+      if (existing.has(c.uuid)) {
+        continue;
+      }
+      const stepCount = typeof c.summaryRow?.step_count === 'number' ? c.summaryRow.step_count : 1;
+      upsertHubProto(root, c.uuid, {
+        title: c.title,
+        stepCount,
+        modified: c.modified,
+        workspaceUri: c.workspaceUri ?? currentWs
+      });
+      await upsertSummary(root, c.uuid, c.summaryRow, {
+        title: c.title,
+        workspaceUri: c.workspaceUri ?? currentWs,
+        modified: c.modified
+      });
+      count++;
+    }
+    this.onChange();
+    return count;
   }
 }

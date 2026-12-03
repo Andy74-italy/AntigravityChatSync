@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import JSZip from 'jszip';
 import { backupChat } from '../local/backup';
+import { upsertHubProto } from '../local/hubProto';
 import { assertChatClosed } from '../local/lockGuard';
 import { repoFromUri } from '../local/chatScanner';
 import { upsertSummary, UpsertResult } from '../local/summaryIndex';
@@ -78,10 +79,21 @@ export async function importPackage(root: string, buf: Buffer, autoBackup: boole
   fs.writeFileSync(doneMarker(root, uuid), '');
   void backupDir;
 
+  const title = manifest.title || manifest.name;
+  const modified = new Date(manifest.modifiedAt);
+  const stepCount = typeof manifest.summaryRow?.step_count === 'number' ? manifest.summaryRow.step_count : 1;
+
+  upsertHubProto(root, uuid, {
+    title,
+    stepCount,
+    modified,
+    workspaceUri: manifest.workspaceUri
+  });
+
   const index = await upsertSummary(root, uuid, manifest.summaryRow, {
-    title: manifest.title || manifest.name,
+    title,
     workspaceUri: manifest.workspaceUri,
-    modified: new Date(manifest.modifiedAt)
+    modified
   });
   void repoFromUri;
   return { manifest, index, backup };

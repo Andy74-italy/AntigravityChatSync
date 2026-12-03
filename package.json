@@ -36,6 +36,7 @@
       { "command": "chatSync.download", "title": "Chat Sync: Scarica chat da Drive", "icon": "$(cloud-download)" },
       { "command": "chatSync.sync", "title": "Chat Sync: Sincronizza chat (Up & Down)", "icon": "$(sync)" },
       { "command": "chatSync.refresh", "title": "Chat Sync: Aggiorna liste", "icon": "$(refresh)" },
+      { "command": "chatSync.repairIndex", "title": "Chat Sync: Ripara indice chat locali (.pb)" },
       { "command": "chatSync.showMenu", "title": "Chat Sync: Menu" }
     ],
     "menus": {
@@ -70,7 +71,7 @@
         "chatSync.dataRoot": {
           "type": "string",
           "default": "",
-          "description": "Percorso radice dati di Antigravity. Vuoto = ~/.gemini/antigravity-ide (fallback ~/.gemini/antigravity)."
+          "description": "Percorso radice dati di Antigravity. Vuoto = ~/.gemini/antigravity (fallback ~/.gemini/antigravity-ide)."
         }
       }
     }
