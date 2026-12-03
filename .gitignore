@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.vsix
+client_secret*.json
+*.tmp-*

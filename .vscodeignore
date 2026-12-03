@@ -1,0 +1,9 @@
+src/**
+node_modules/**
+*.map
+tsconfig.json
+esbuild.mjs
+ARCHITECTURE.md
+client_secret*.json
+.vscode/**
+*.vsix
