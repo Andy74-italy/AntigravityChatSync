@@ -11,24 +11,15 @@ export function activate(ctx: vscode.ExtensionContext) {
 
   let localView: LocalChatsProvider;
   let driveView: DriveChatsProvider;
-  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-  status.command = 'chatSync.showMenu';
 
-  const updateStatus = async () => {
-    const ok = await auth.isLoggedIn();
-    status.text = ok ? '$(cloud) Chat Sync' : '$(cloud) Chat Sync: login';
-    status.tooltip = ok ? 'Antigravity Chat Sync — clic per il menu' : 'Clic per effettuare il login a Google Drive';
-    status.show();
-  };
   const refresh = () => {
     localView?.refresh();
     driveView?.refresh();
-    void updateStatus();
   };
 
   const engine = new SyncEngine(ctx, drive, refresh);
   localView = new LocalChatsProvider(engine);
-  driveView = new DriveChatsProvider(drive, auth);
+  driveView = new DriveChatsProvider(drive, auth, engine);
 
   const guard = (fn: (...a: any[]) => Promise<unknown>) => async (...a: any[]) => {
     try {
@@ -61,21 +52,25 @@ export function activate(ctx: vscode.ExtensionContext) {
     await auth.login();
     refresh();
     if (await auth.isLoggedIn()) {
-      vscode.window.showInformationMessage('Login a Google Drive completato.');
+      vscode.window.showInformationMessage('Logged in to Google Drive.');
     }
   });
   reg('chatSync.logout', async () => {
     await auth.logout();
     refresh();
+    vscode.window.showInformationMessage('Logged out from Google Drive.');
   });
   reg('chatSync.refresh', async () => refresh());
+  reg('chatSync.openSettings', async () => {
+    await vscode.commands.executeCommand('workbench.action.openSettings', 'chatSync');
+  });
   reg('chatSync.repairIndex', async () => {
     const n = await engine.repairIndex();
-    vscode.window.showInformationMessage(n > 0 ? `Reindicizzate ${n} chat in agyhub_summaries_proto.pb.` : 'Indice già allineato: nessuna chat mancante.');
+    vscode.window.showInformationMessage(n > 0 ? `Reindexed ${n} chats in agyhub_summaries_proto.pb.` : 'Index is already up to date: no missing chats.');
   });
   reg('chatSync.upload', async (node?: unknown) => {
     const u = uuidOf(node);
-    const chat = u ? (await import('./local/chatScanner')).scanLocalChats(engine.root()).then((l) => l.find((c) => c.uuid === u)) : engine.pickLocal('Scegli la chat da caricare');
+    const chat = u ? (await import('./local/chatScanner')).scanLocalChats(engine.root()).then((l) => l.find((c) => c.uuid === u)) : engine.pickLocal('Select a chat to upload');
     const c = await chat;
     if (c) {
       await engine.upload(c);
@@ -86,7 +81,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     if (u) {
       await engine.syncByUuid(u);
     } else {
-      const c = await engine.pickLocal('Scegli la chat da sincronizzare');
+      const c = await engine.pickLocal('Select a chat to sync');
       if (c) {
         await engine.sync(c);
       }
@@ -95,15 +90,32 @@ export function activate(ctx: vscode.ExtensionContext) {
   reg('chatSync.download', async (node?: any) => {
     await engine.download(node && node.id && node.uuid ? node : undefined);
   });
+  reg('chatSync.deleteFromDrive', async (node?: any) => {
+    if (node && node.id && node.uuid) {
+      await engine.deleteFromDrive(node);
+    }
+  });
+  reg('chatSync.restoreBackup', async (node?: any) => {
+    const u = uuidOf(node);
+    if (u) {
+      await engine.restoreLocalBackup(u, node?.title);
+    } else {
+      const c = await engine.pickLocal('Select a chat to restore its local backup');
+      if (c) {
+        await engine.restoreLocalBackup(c.uuid, c.title);
+      }
+    }
+  });
   reg('chatSync.showMenu', async () => {
     const items = [
-      { label: '$(sync) Sincronizza chat…', cmd: 'chatSync.sync' },
-      { label: '$(cloud-upload) Carica chat…', cmd: 'chatSync.upload' },
-      { label: '$(cloud-download) Scarica chat da Drive…', cmd: 'chatSync.download' },
-      { label: '$(sign-in) Login Google Drive', cmd: 'chatSync.login' },
-      { label: '$(refresh) Ripara indice chat locali (.pb)', cmd: 'chatSync.repairIndex' },
-      { label: '$(file) Importa credenziali da JSON', cmd: 'chatSync.importCredentialsJson' },
-      { label: '$(key) Configura credenziali OAuth', cmd: 'chatSync.configureCredentials' },
+      { label: '$(sync) Sync Chat…', cmd: 'chatSync.sync' },
+      { label: '$(cloud-upload) Upload Chat…', cmd: 'chatSync.upload' },
+      { label: '$(cloud-download) Download Chat from Drive…', cmd: 'chatSync.download' },
+      { label: '$(sign-in) Login to Google Drive', cmd: 'chatSync.login' },
+      { label: '$(gear) Open Settings', cmd: 'chatSync.openSettings' },
+      { label: '$(refresh) Repair Local Chat Index (.pb)', cmd: 'chatSync.repairIndex' },
+      { label: '$(file) Import Credentials from JSON', cmd: 'chatSync.importCredentialsJson' },
+      { label: '$(key) Configure OAuth Credentials', cmd: 'chatSync.configureCredentials' },
       { label: '$(sign-out) Logout', cmd: 'chatSync.logout' }
     ];
     const p = await vscode.window.showQuickPick(items, { placeHolder: 'Antigravity Chat Sync' });
@@ -112,13 +124,14 @@ export function activate(ctx: vscode.ExtensionContext) {
     }
   });
 
+  const localTree = vscode.window.createTreeView('chatSync.local', { treeDataProvider: localView });
+  localTree.description = `v${(ctx.extension.packageJSON as { version: string }).version}`;
+
   ctx.subscriptions.push(
-    status,
-    vscode.window.registerTreeDataProvider('chatSync.local', localView),
+    localTree,
     vscode.window.registerTreeDataProvider('chatSync.drive', driveView)
   );
   void auth.autoImportForDebug().catch((e) => vscode.window.showWarningMessage(`Chat Sync: ${(e as Error).message}`));
-  void updateStatus();
 }
 
 export function deactivate() {}

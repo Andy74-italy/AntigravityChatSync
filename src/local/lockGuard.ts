@@ -3,7 +3,7 @@ import { dbPath } from '../paths';
 
 export class ChatOpenError extends Error {
   constructor(uuid: string) {
-    super(`La chat ${uuid} risulta aperta nell'IDE (file -wal/-shm attivi o database bloccato). Chiudi la scheda della chat e riprova.`);
+    super(`Chat ${uuid} is currently open in the IDE (active -wal/-shm files or locked database). Close the chat tab and try again.`);
   }
 }
 

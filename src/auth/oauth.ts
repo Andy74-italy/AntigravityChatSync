@@ -9,7 +9,7 @@ const TOKENS_KEY = 'chatSync.tokens';
 const SECRET_KEY = 'chatSync.oauthClientSecret';
 
 export class NotLoggedInError extends Error {
-  constructor(msg = 'Non hai effettuato il login a Google Drive. Esegui "Chat Sync: Login Google Drive".') {
+  constructor(msg = 'Not logged in to Google Drive. Run "Antigravity Sync: Login to Google Drive".') {
     super(msg);
   }
 }
@@ -24,10 +24,10 @@ export class AuthManager {
   /** Chiede Client ID (-> settings) e Client Secret (-> SecretStorage cifrato). */
   async configureCredentials(): Promise<boolean> {
     const id = await vscode.window.showInputBox({
-      title: 'OAuth Client ID (App desktop)',
+      title: 'OAuth Client ID (Desktop app)',
       value: this.clientId(),
       ignoreFocusOut: true,
-      validateInput: (v) => (v.trim() ? undefined : 'Obbligatorio')
+      validateInput: (v) => (v.trim() ? undefined : 'Required')
     });
     if (!id) {
       return false;
@@ -36,8 +36,8 @@ export class AuthManager {
       title: 'OAuth Client Secret',
       password: true,
       ignoreFocusOut: true,
-      placeHolder: 'Lascia vuoto per mantenere quello esistente',
-      prompt: 'Salvato cifrato in SecretStorage, mai nei settings.'
+      placeHolder: 'Leave empty to keep the existing secret',
+      prompt: 'Stored encrypted in SecretStorage, never in settings.'
     });
     await vscode.workspace.getConfiguration('chatSync').update('oauthClientId', id.trim(), vscode.ConfigurationTarget.Global);
     if (secret) {
@@ -52,7 +52,7 @@ export class AuthManager {
     const id = json.installed?.client_id;
     const secret = json.installed?.client_secret;
     if (!id || !secret) {
-      throw new Error('JSON non valido: servono installed.client_id e installed.client_secret (client OAuth "App desktop").');
+      throw new Error('Invalid JSON: expected installed.client_id and installed.client_secret (Desktop app OAuth client).');
     }
     await vscode.workspace.getConfiguration('chatSync').update('oauthClientId', id, vscode.ConfigurationTarget.Global);
     await this.ctx.secrets.store(SECRET_KEY, secret);
@@ -62,14 +62,14 @@ export class AuthManager {
     const sel = await vscode.window.showOpenDialog({
       canSelectMany: false,
       filters: { JSON: ['json'] },
-      openLabel: 'Importa client_secret_*.json',
-      title: 'Seleziona il JSON delle credenziali OAuth scaricato da Google Cloud'
+      openLabel: 'Import client_secret_*.json',
+      title: 'Select the OAuth credentials JSON downloaded from Google Cloud'
     });
     if (!sel?.[0]) {
       return false;
     }
     await this.importCredentialsFile(sel[0].fsPath);
-    vscode.window.showInformationMessage('Credenziali OAuth importate (secret salvato cifrato).');
+    vscode.window.showInformationMessage('OAuth credentials imported (secret stored encrypted).');
     return true;
   }
 
@@ -100,10 +100,10 @@ export class AuthManager {
     if (!this.clientId() || !(await this.ctx.secrets.get(SECRET_KEY))) {
       const choice = await vscode.window.showQuickPick(
         [
-          { label: '$(file) Importa client_secret_*.json', id: 'json' },
-          { label: '$(edit) Inserisci manualmente', id: 'manual' }
+          { label: '$(file) Import client_secret_*.json', id: 'json' },
+          { label: '$(edit) Enter manually', id: 'manual' }
         ],
-        { placeHolder: 'Credenziali OAuth mancanti' }
+        { placeHolder: 'Missing OAuth credentials' }
       );
       if (!choice) {
         return;
@@ -125,13 +125,13 @@ export class AuthManager {
     const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
 
     const codePromise = new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Login scaduto (3 minuti).')), 180000);
+      const timer = setTimeout(() => reject(new Error('Login timed out (3 minutes).')), 180000);
       server.on('request', (req, res) => {
         const u = new URL(req.url ?? '/', redirectUri);
         const code = u.searchParams.get('code');
         const err = u.searchParams.get('error');
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(code && u.searchParams.get('state') === state ? '<h3>Login completato. Puoi chiudere questa scheda.</h3>' : '<h3>Login non riuscito.</h3>');
+        res.end(code && u.searchParams.get('state') === state ? '<h3>Login complete. You can close this tab.</h3>' : '<h3>Login failed.</h3>');
         if (err) {
           clearTimeout(timer);
           reject(new Error(`OAuth: ${err}`));

@@ -1,10 +1,22 @@
 {
   "name": "antigravity-chat-sync",
   "displayName": "Antigravity Chat Sync",
-  "description": "Sincronizza singole chat di Antigravity IDE tramite Google Drive",
+  "description": "Sync Antigravity IDE conversations across machines via Google Drive",
   "version": "0.1.0",
-  "publisher": "local",
+  "publisher": "Andy74-italy",
   "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Andy74-italy/AntigravityChatSync.git"
+  },
+  "keywords": [
+    "antigravity",
+    "chat",
+    "sync",
+    "google-drive",
+    "backup"
+  ],
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other"],
   "main": "./dist/extension.js",
@@ -23,55 +35,72 @@
     },
     "views": {
       "chatSync": [
-        { "id": "chatSync.local", "name": "Chat Locali" },
-        { "id": "chatSync.drive", "name": "Chat su Google Drive" }
+        { "id": "chatSync.local", "name": "Local Chats" },
+        { "id": "chatSync.drive", "name": "Google Drive Chats" }
       ]
     },
     "commands": [
-      { "command": "chatSync.login", "title": "Chat Sync: Login Google Drive" },
-      { "command": "chatSync.configureCredentials", "title": "Chat Sync: Configura credenziali OAuth" },
-      { "command": "chatSync.importCredentialsJson", "title": "Chat Sync: Importa credenziali da client_secret_*.json" },
-      { "command": "chatSync.logout", "title": "Chat Sync: Logout" },
-      { "command": "chatSync.upload", "title": "Chat Sync: Carica chat su Drive", "icon": "$(cloud-upload)" },
-      { "command": "chatSync.download", "title": "Chat Sync: Scarica chat da Drive", "icon": "$(cloud-download)" },
-      { "command": "chatSync.sync", "title": "Chat Sync: Sincronizza chat (Up & Down)", "icon": "$(sync)" },
-      { "command": "chatSync.refresh", "title": "Chat Sync: Aggiorna liste", "icon": "$(refresh)" },
-      { "command": "chatSync.repairIndex", "title": "Chat Sync: Ripara indice chat locali (.pb)" },
-      { "command": "chatSync.showMenu", "title": "Chat Sync: Menu" }
+      { "command": "chatSync.login", "title": "Antigravity Sync: Login to Google Drive" },
+      { "command": "chatSync.configureCredentials", "title": "Antigravity Sync: Configure OAuth Credentials" },
+      { "command": "chatSync.importCredentialsJson", "title": "Antigravity Sync: Import Credentials from JSON" },
+      { "command": "chatSync.logout", "title": "Antigravity Sync: Logout", "icon": "$(sign-out)" },
+      { "command": "chatSync.upload", "title": "Antigravity Sync: Upload Chat", "icon": "$(cloud-upload)" },
+      { "command": "chatSync.download", "title": "Antigravity Sync: Download Chat", "icon": "$(cloud-download)" },
+      { "command": "chatSync.deleteFromDrive", "title": "Antigravity Sync: Delete from Drive", "icon": "$(trash)" },
+      { "command": "chatSync.restoreBackup", "title": "Antigravity Sync: Restore Local Backup", "icon": "$(history)" },
+      { "command": "chatSync.sync", "title": "Antigravity Sync: Sync Chat (Up & Down)", "icon": "$(sync)" },
+      { "command": "chatSync.refresh", "title": "Antigravity Sync: Refresh", "icon": "$(refresh)" },
+      { "command": "chatSync.openSettings", "title": "Antigravity Sync: Open Settings", "icon": "$(gear)" },
+      { "command": "chatSync.repairIndex", "title": "Antigravity Sync: Repair Local Chat Index (.pb)" },
+      { "command": "chatSync.showMenu", "title": "Antigravity Sync: Menu" }
     ],
     "menus": {
       "view/title": [
         { "command": "chatSync.refresh", "when": "view == chatSync.local || view == chatSync.drive", "group": "navigation" },
+        { "command": "chatSync.openSettings", "when": "view == chatSync.local || view == chatSync.drive", "group": "navigation" },
+        { "command": "chatSync.logout", "when": "view == chatSync.local || view == chatSync.drive", "group": "navigation" },
         { "command": "chatSync.download", "when": "view == chatSync.drive", "group": "navigation" }
       ],
       "view/item/context": [
-        { "command": "chatSync.sync", "when": "view == chatSync.local && viewItem == localChat", "group": "inline" },
-        { "command": "chatSync.upload", "when": "view == chatSync.local && viewItem == localChat" },
-        { "command": "chatSync.download", "when": "view == chatSync.drive && viewItem == driveChat", "group": "inline" }
+        { "command": "chatSync.sync", "when": "view == chatSync.local && (viewItem == localChat || viewItem == localChatWithBackup)", "group": "inline" },
+        { "command": "chatSync.upload", "when": "view == chatSync.local && (viewItem == localChat || viewItem == localChatWithBackup)" },
+        { "command": "chatSync.restoreBackup", "when": "view == chatSync.local && viewItem == localChatWithBackup", "group": "inline" },
+        { "command": "chatSync.download", "when": "view == chatSync.drive && viewItem == driveChat", "group": "inline" },
+        { "command": "chatSync.deleteFromDrive", "when": "view == chatSync.drive && viewItem == driveChat", "group": "inline" }
       ]
     },
     "configuration": {
-      "title": "Chat Sync",
+      "title": "Antigravity Chat Sync",
       "properties": {
         "chatSync.driveFolderName": {
           "type": "string",
           "default": "AntigravityChatSync",
-          "description": "Nome della cartella su Google Drive dove salvare gli archivi delle chat."
+          "description": "Name of the Google Drive folder where chat archives are stored."
         },
         "chatSync.oauthClientId": {
           "type": "string",
           "default": "",
-          "description": "OAuth2 Client ID (tipo 'App desktop' di Google Cloud). Il client secret è salvato cifrato in SecretStorage tramite il comando 'Configura credenziali OAuth'."
+          "description": "Google Cloud OAuth2 Client ID (Desktop app). The client secret is stored encrypted in SecretStorage."
         },
         "chatSync.autoBackupBeforeOverwrite": {
           "type": "boolean",
           "default": true,
-          "description": "Crea un backup .bak della chat locale prima di sovrascriverla con la versione remota."
+          "description": "Create a single local backup of the chat before overwriting it with the remote version."
+        },
+        "chatSync.confirmBeforeUploadOverwrite": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask for confirmation before overwriting an existing chat archive on Google Drive."
+        },
+        "chatSync.confirmBeforeDownloadOverwrite": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask for confirmation before overwriting a local chat with the version from Google Drive."
         },
         "chatSync.dataRoot": {
           "type": "string",
           "default": "",
-          "description": "Percorso radice dati di Antigravity. Vuoto = ~/.gemini/antigravity (fallback ~/.gemini/antigravity-ide)."
+          "description": "Antigravity data root path. Empty = ~/.gemini/antigravity (fallback ~/.gemini/antigravity-ide)."
         }
       }
     }

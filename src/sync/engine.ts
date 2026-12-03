@@ -1,22 +1,26 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { DriveChat, DriveService } from '../drive/driveClient';
 import { archiveName } from '../drive/naming';
+import { restoreBackup } from '../local/backup';
 import { LocalChat, scanLocalChats } from '../local/chatScanner';
 import { parseHubProto, upsertHubProto } from '../local/hubProto';
 import { assertChatClosed } from '../local/lockGuard';
 import { upsertSummary } from '../local/summaryIndex';
-import { hubProtoPath } from '../paths';
+import { convDir, hubProtoPath, resolveRoot } from '../paths';
 import { buildPackage, computeLocalHash } from '../pack/pack';
-import { importPackage } from '../pack/unpack';
-import { resolveRoot } from '../paths';
+import { importPackage, readManifest } from '../pack/unpack';
 
 interface Link {
   fileId: string;
   hash: string;
   name: string;
+  syncVersion: number;
 }
 
 const LINKS_KEY = 'chatSync.links';
+const WORKSPACE_MAP_KEY = 'chatSync.workspaceMap';
 
 export class SyncEngine {
   constructor(
@@ -40,6 +44,15 @@ export class SyncEngine {
   private async setLink(uuid: string, l: Link) {
     await this.ctx.globalState.update(LINKS_KEY, { ...this.links(), [uuid]: l });
   }
+  getWorkspaceMap(): Record<string, string> {
+    return this.ctx.globalState.get<Record<string, string>>(WORKSPACE_MAP_KEY, {});
+  }
+  getWorkspacePath(uuid: string): string | undefined {
+    return this.getWorkspaceMap()[uuid.toLowerCase()];
+  }
+  async setWorkspacePath(uuid: string, localPath: string): Promise<void> {
+    await this.ctx.globalState.update(WORKSPACE_MAP_KEY, { ...this.getWorkspaceMap(), [uuid.toLowerCase()]: localPath });
+  }
   private version(): string {
     return (this.ctx.extension.packageJSON as { version: string }).version;
   }
@@ -60,23 +73,23 @@ export class SyncEngine {
   private async findLocal(uuid: string): Promise<LocalChat> {
     const c = (await scanLocalChats(this.root())).find((x) => x.uuid === uuid);
     if (!c) {
-      throw new Error(`Chat locale ${uuid} non trovata in ${this.root()}.`);
+      throw new Error(`Local chat ${uuid} not found in ${this.root()}.`);
     }
     return c;
   }
 
   /** Upload: primo upload (chiede il nome) oppure aggiornamento se l'UUID è già su Drive. */
   async upload(chat: LocalChat): Promise<void> {
-    const remote = await this.progress('Controllo Drive…', () => this.drive.findByUuid(chat.uuid));
+    const remote = await this.progress('Checking Google Drive…', () => this.drive.findByUuid(chat.uuid));
     let name: string | undefined;
     if (remote) {
-      name = remote.name;
+      name = chat.title && !chat.title.startsWith('Chat ') ? chat.title : remote.name;
     } else {
       name = await vscode.window.showInputBox({
-        title: 'Nome leggibile della chat',
+        title: 'Readable chat name',
         value: chat.title || chat.repo,
         ignoreFocusOut: true,
-        validateInput: (v) => (v.trim() ? undefined : 'Il nome è obbligatorio')
+        validateInput: (v) => (v.trim() ? undefined : 'Name is required')
       });
       if (!name) {
         return;
@@ -86,30 +99,51 @@ export class SyncEngine {
   }
 
   private async doUpload(chat: LocalChat, name: string, remote?: DriveChat): Promise<void> {
-    await this.progress(`Upload "${name}"…`, async () => {
-      const { zip, manifest } = await buildPackage(this.root(), chat, name, this.version());
+    if (remote && this.cfg().get<boolean>('confirmBeforeUploadOverwrite', true)) {
+      const steps = typeof chat.summaryRow?.step_count === 'number' ? chat.summaryRow.step_count : '?';
+      const ans = await vscode.window.showWarningMessage(
+        `Overwrite "${name}" on Google Drive?\nLocal: ${steps} steps · ${chat.modified.toLocaleString()}\nDrive: ${remote.modified.toLocaleString()}`,
+        { modal: true },
+        'Overwrite on Drive'
+      );
+      if (ans !== 'Overwrite on Drive') {
+        return;
+      }
+    }
+    const nextVersion = (remote?.syncVersion ?? this.getLink(chat.uuid)?.syncVersion ?? 0) + 1;
+    const stepCount = typeof chat.summaryRow?.step_count === 'number' ? chat.summaryRow.step_count : 0;
+    await this.progress(`Uploading "${name}"…`, async () => {
+      const { zip, manifest } = await buildPackage(this.root(), chat, name, this.version(), nextVersion);
       const res = await this.drive.upload(
         zip,
         archiveName(name, chat.uuid),
-        { uuid: chat.uuid, name, repo: chat.repo, title: chat.title, contentHash: manifest.contentHash },
+        {
+          uuid: chat.uuid,
+          name,
+          repo: chat.repo,
+          title: chat.title,
+          contentHash: manifest.contentHash,
+          syncVersion: String(nextVersion),
+          stepCount: String(stepCount)
+        },
         remote?.id
       );
-      await this.setLink(chat.uuid, { fileId: res.id, hash: manifest.contentHash, name });
+      await this.setLink(chat.uuid, { fileId: res.id, hash: manifest.contentHash, name, syncVersion: nextVersion });
     });
-    vscode.window.showInformationMessage(`Chat "${name}" caricata su Google Drive.`);
+    vscode.window.showInformationMessage(`Chat "${name}" uploaded to Google Drive (v${nextVersion}).`);
     this.onChange();
   }
 
   async download(remote?: DriveChat): Promise<void> {
     if (!remote) {
-      const list = await this.progress('Lettura Drive…', () => this.drive.list());
+      const list = await this.progress('Reading Google Drive…', () => this.drive.list());
       if (!list.length) {
-        vscode.window.showInformationMessage('Nessuna chat su Google Drive.');
+        vscode.window.showInformationMessage('No chats found on Google Drive.');
         return;
       }
       const pick = await vscode.window.showQuickPick(
         list.map((c) => ({ label: c.name, description: c.repo, detail: `${c.modified.toLocaleString()} · ${c.uuid}`, chat: c })),
-        { placeHolder: 'Scegli la chat da importare', matchOnDetail: true }
+        { placeHolder: 'Select a chat to import', matchOnDetail: true }
       );
       remote = pick?.chat;
     }
@@ -118,40 +152,92 @@ export class SyncEngine {
     }
   }
 
+  private async resolveDownloadWorkspace(uuid: string, remoteWorkspaceUri?: string): Promise<string | undefined> {
+    const mapped = this.getWorkspacePath(uuid);
+    if (mapped && fs.existsSync(mapped)) {
+      return vscode.Uri.file(mapped).toString();
+    }
+    if (remoteWorkspaceUri) {
+      try {
+        const origPath = vscode.Uri.parse(remoteWorkspaceUri).fsPath;
+        if (origPath && fs.existsSync(origPath)) {
+          await this.setWorkspacePath(uuid, origPath);
+          return vscode.Uri.file(origPath).toString();
+        }
+      } catch {
+        /* URI non valido su questo OS */
+      }
+    }
+    const defaultUri = vscode.workspace.workspaceFolders?.[0]?.uri;
+    const picked = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      defaultUri,
+      openLabel: 'Select local workspace',
+      title: `Select the local workspace folder for "${uuid.slice(0, 8)}"`
+    });
+    if (!picked || !picked.length) {
+      return undefined;
+    }
+    await this.setWorkspacePath(uuid, picked[0].fsPath);
+    return picked[0].toString();
+  }
+
   private async doDownload(remote: DriveChat): Promise<void> {
     assertChatClosed(this.root(), remote.uuid); // rifiuta se la chat è aperta
-    const currentWs = vscode.workspace.workspaceFolders?.[0]?.uri.toString();
-    const res = await this.progress(`Download "${remote.name}"…`, async () => {
-      const buf = await this.drive.download(remote.id);
-      const r = await importPackage(this.root(), buf, this.cfg().get<boolean>('autoBackupBeforeOverwrite', true), currentWs);
-      await this.setLink(remote.uuid, { fileId: remote.id, hash: r.manifest.contentHash, name: remote.name });
+    const localExists =
+      fs.existsSync(path.join(convDir(this.root()), `${remote.uuid}.db`)) ||
+      fs.existsSync(path.join(convDir(this.root()), `${remote.uuid}.pb`));
+    if (localExists && this.cfg().get<boolean>('confirmBeforeDownloadOverwrite', true)) {
+      const steps = remote.stepCount ?? '?';
+      const ans = await vscode.window.showWarningMessage(
+        `Overwrite local chat "${remote.name}"?\nDrive: ${steps} steps · ${remote.modified.toLocaleString()}`,
+        { modal: true },
+        'Overwrite local'
+      );
+      if (ans !== 'Overwrite local') {
+        return;
+      }
+    }
+    const buf = await this.progress(`Downloading "${remote.name}"…`, () => this.drive.download(remote.id));
+    const { manifest } = await readManifest(buf);
+    const resolvedWs = await this.resolveDownloadWorkspace(remote.uuid, manifest.workspaceUri);
+    if (!resolvedWs) {
+      return;
+    }
+    const res = await this.progress(`Importing "${remote.name}"…`, async () => {
+      const r = await importPackage(this.root(), buf, this.cfg().get<boolean>('autoBackupBeforeOverwrite', true), resolvedWs);
+      const ver = r.manifest.syncVersion ?? remote.syncVersion ?? 1;
+      const finalHash = computeLocalHash(this.root(), remote.uuid);
+      await this.setLink(remote.uuid, { fileId: remote.id, hash: finalHash, name: r.manifest.title || remote.name, syncVersion: ver });
       return r;
     });
     const note =
       res.index === 'updated'
-        ? 'Indice (.pb e .db) aggiornato.'
-        : 'Indice .pb aggiornato (il daemon tiene aperto .db: ricarica o riavvia l\'IDE se non appare subito).';
+        ? 'Index (.pb and .db) updated.'
+        : 'Index (.pb) updated (the daemon keeps .db open: reload or restart the IDE if it does not appear immediately).';
     this.onChange();
     const action = await vscode.window.showInformationMessage(
-      `Chat "${remote.name}" importata. ${note}${res.backup ? ' Backup: ' + res.backup : ''}`,
-      'Ricarica finestra'
+      `Chat "${remote.name}" imported. ${note}${res.backup ? ' Backup: ' + res.backup : ''}`,
+      'Reload Window'
     );
-    if (action === 'Ricarica finestra') {
+    if (action === 'Reload Window') {
       await vscode.commands.executeCommand('workbench.action.reloadWindow');
     }
   }
 
   /** Up & Down automatico tramite UUID (nessuna richiesta di nome se già collegata). */
   async sync(chat: LocalChat): Promise<void> {
-    const remote = await this.progress('Controllo Drive…', () => this.drive.findByUuid(chat.uuid));
+    const remote = await this.progress('Checking Google Drive…', () => this.drive.findByUuid(chat.uuid));
     if (!remote) {
       return this.upload(chat);
     }
     const local = computeLocalHash(this.root(), chat.uuid);
     const base = this.getLink(chat.uuid)?.hash;
     if (local === remote.contentHash) {
-      await this.setLink(chat.uuid, { fileId: remote.id, hash: local, name: remote.name });
-      vscode.window.showInformationMessage('Chat già sincronizzata.');
+      await this.setLink(chat.uuid, { fileId: remote.id, hash: local, name: remote.name, syncVersion: remote.syncVersion || this.getLink(chat.uuid)?.syncVersion || 1 });
+      vscode.window.showInformationMessage('Chat is already in sync.');
       this.onChange();
       return;
     }
@@ -162,12 +248,12 @@ export class SyncEngine {
       dir = 'down';
     } else {
       const pick = await vscode.window.showWarningMessage(
-        `Versioni diverse per "${remote.name}". Locale: ${chat.modified.toLocaleString()} · Drive: ${remote.modified.toLocaleString()}.`,
+        `Different versions for "${remote.name}". Local: ${chat.modified.toLocaleString()} · Drive: ${remote.modified.toLocaleString()}.`,
         { modal: true },
-        'Carica locale su Drive',
-        'Scarica da Drive'
+        'Upload local to Drive',
+        'Download from Drive'
       );
-      dir = pick === 'Carica locale su Drive' ? 'up' : pick === 'Scarica da Drive' ? 'down' : undefined;
+      dir = pick === 'Upload local to Drive' ? 'up' : pick === 'Download from Drive' ? 'down' : undefined;
     }
     if (dir === 'up') {
       await this.doUpload(chat, remote.name, remote);
@@ -215,5 +301,42 @@ export class SyncEngine {
     }
     this.onChange();
     return count;
+  }
+
+  async deleteFromDrive(remote: DriveChat): Promise<void> {
+    const ans = await vscode.window.showWarningMessage(
+      `Permanently delete "${remote.name}" from Google Drive?`,
+      { modal: true },
+      'Delete from Drive'
+    );
+    if (ans !== 'Delete from Drive') {
+      return;
+    }
+    await this.progress(`Deleting "${remote.name}"…`, () => this.drive.deleteFile(remote.id));
+    vscode.window.showInformationMessage(`Chat "${remote.name}" deleted from Google Drive.`);
+    this.onChange();
+  }
+
+  async restoreLocalBackup(uuid: string, title?: string): Promise<void> {
+    assertChatClosed(this.root(), uuid);
+    const label = title || uuid.slice(0, 8);
+    const ans = await vscode.window.showWarningMessage(
+      `Restore the previous local backup for "${label}"? Current files will be replaced.`,
+      { modal: true },
+      'Restore Backup'
+    );
+    if (ans !== 'Restore Backup') {
+      return;
+    }
+    const ok = restoreBackup(this.root(), uuid);
+    if (!ok) {
+      vscode.window.showWarningMessage(`No backup found for "${label}".`);
+      return;
+    }
+    this.onChange();
+    const action = await vscode.window.showInformationMessage(`Backup restored for "${label}".`, 'Reload Window');
+    if (action === 'Reload Window') {
+      await vscode.commands.executeCommand('workbench.action.reloadWindow');
+    }
   }
 }

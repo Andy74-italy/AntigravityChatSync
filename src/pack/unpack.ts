@@ -7,6 +7,7 @@ import { upsertHubProto } from '../local/hubProto';
 import { assertChatClosed } from '../local/lockGuard';
 import { repoFromUri } from '../local/chatScanner';
 import { upsertSummary, UpsertResult } from '../local/summaryIndex';
+import { updateDbWorkspaceUri } from '../local/sqlite';
 import { backupDir, brainDir, convDir, doneMarker, UUID_RE } from '../paths';
 import { Manifest } from './pack';
 
@@ -20,11 +21,11 @@ export async function readManifest(buf: Buffer): Promise<{ zip: JSZip; manifest:
   const zip = await JSZip.loadAsync(buf);
   const mf = zip.file('manifest.json');
   if (!mf) {
-    throw new Error('Archivio non valido: manifest.json mancante.');
+    throw new Error('Invalid archive: manifest.json is missing.');
   }
   const manifest = JSON.parse(await mf.async('string')) as Manifest;
   if (manifest.schemaVersion !== 1 || !UUID_RE.test(manifest.uuid)) {
-    throw new Error('manifest.json non supportato o UUID non valido.');
+    throw new Error('Unsupported manifest.json or invalid UUID.');
   }
   return { zip, manifest };
 }
@@ -50,15 +51,15 @@ export async function importPackage(
   const payload = new Map<string, Buffer>();
   for (const f of manifest.files) {
     if (!allowed(f.path, uuid)) {
-      throw new Error(`Percorso non consentito nell'archivio: ${f.path}`);
+      throw new Error(`Disallowed path in archive: ${f.path}`);
     }
     const entry = zip.file(f.path);
     if (!entry) {
-      throw new Error(`File mancante nell'archivio: ${f.path}`);
+      throw new Error(`Missing file in archive: ${f.path}`);
     }
     const data = await entry.async('nodebuffer');
     if (crypto.createHash('sha256').update(data).digest('hex') !== f.sha256) {
-      throw new Error(`Checksum errato: ${f.path}`);
+      throw new Error(`Checksum mismatch: ${f.path}`);
     }
     payload.set(f.path, data);
   }
@@ -88,6 +89,10 @@ export async function importPackage(
   const modified = new Date(manifest.modifiedAt);
   const stepCount = typeof manifest.summaryRow?.step_count === 'number' ? manifest.summaryRow.step_count : 1;
   const workspaceUri = currentWorkspaceUri || manifest.workspaceUri;
+
+  if (workspaceUri) {
+    await updateDbWorkspaceUri(path.join(convDir(root), `${uuid}.db`), manifest.workspaceUri, workspaceUri);
+  }
 
   upsertHubProto(root, uuid, {
     title,

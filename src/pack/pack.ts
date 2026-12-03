@@ -23,6 +23,7 @@ export interface Manifest {
   modifiedAt: string;
   uploadedAt: string;
   contentHash: string;
+  syncVersion: number;
   sourceOs: NodeJS.Platform;
   ideRoot: string;
   format: 'db' | 'pb';
@@ -111,7 +112,13 @@ function hashManifestFiles(files: ManifestFile[]): string {
   return hashOfFiles(files.filter((f) => !f.path.endsWith('-shm')));
 }
 
-export async function buildPackage(root: string, chat: LocalChat, name: string, extVersion: string): Promise<{ zip: Buffer; manifest: Manifest }> {
+export async function buildPackage(
+  root: string,
+  chat: LocalChat,
+  name: string,
+  extVersion: string,
+  syncVersion = 1
+): Promise<{ zip: Buffer; manifest: Manifest }> {
   const zip = new JSZip();
   const files: ManifestFile[] = [];
   const snap = snapshotConversation(root, chat.uuid);
@@ -137,6 +144,7 @@ export async function buildPackage(root: string, chat: LocalChat, name: string, 
     modifiedAt: chat.modified.toISOString(),
     uploadedAt: now,
     contentHash: hashManifestFiles(files),
+    syncVersion,
     sourceOs: process.platform,
     ideRoot: path.basename(root),
     format: chat.format,

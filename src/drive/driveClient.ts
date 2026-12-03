@@ -10,6 +10,8 @@ export interface DriveChat {
   repo: string;
   title: string;
   contentHash: string;
+  syncVersion: number;
+  stepCount?: number;
   modified: Date;
   size: number;
 }
@@ -26,6 +28,8 @@ function toChat(f: drive_v3.Schema$File): DriveChat {
     repo: p.repo ?? '',
     title: p.title ?? '',
     contentHash: p.contentHash ?? '',
+    syncVersion: Number(p.syncVersion ?? 0) || 0,
+    stepCount: p.stepCount ? Number(p.stepCount) : undefined,
     modified: new Date(f.modifiedTime ?? 0),
     size: Number(f.size ?? 0)
   };
@@ -60,7 +64,7 @@ export class DriveService {
       id = c.data.id ?? undefined;
     }
     if (!id) {
-      throw new Error('Impossibile creare la cartella su Drive.');
+      throw new Error('Failed to create the folder on Google Drive.');
     }
     this.folderId = id;
     this.folderFor = name;
@@ -118,5 +122,10 @@ export class DriveService {
     const api = await this.api();
     const r = await api.files.get({ fileId, alt: 'media' }, { responseType: 'arraybuffer' });
     return Buffer.from(r.data as ArrayBuffer);
+  }
+
+  async deleteFile(fileId: string): Promise<void> {
+    const api = await this.api();
+    await api.files.delete({ fileId });
   }
 }

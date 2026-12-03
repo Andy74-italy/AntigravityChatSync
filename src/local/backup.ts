@@ -22,3 +22,33 @@ export function backupChat(root: string, uuid: string): string | undefined {
   }
   return dst;
 }
+
+export function hasBackup(root: string, uuid: string): boolean {
+  const dst = backupDir(root, uuid);
+  return fs.existsSync(dst) && fs.readdirSync(dst).length > 0;
+}
+
+/** Ripristina l'ultimo backup salvato per l'UUID specificato. */
+export function restoreBackup(root: string, uuid: string): boolean {
+  const dst = backupDir(root, uuid);
+  if (!hasBackup(root, uuid)) {
+    return false;
+  }
+  for (const ext of ['db', 'db-wal', 'db-shm', 'pb']) {
+    fs.rmSync(path.join(convDir(root), `${uuid}.${ext}`), { force: true });
+  }
+  fs.rmSync(brainDir(root, uuid), { recursive: true, force: true });
+
+  fs.mkdirSync(convDir(root), { recursive: true });
+  for (const ext of ['db', 'db-wal', 'pb']) {
+    const bak = path.join(dst, `${uuid}.${ext}.bak`);
+    if (fs.existsSync(bak)) {
+      fs.copyFileSync(bak, path.join(convDir(root), `${uuid}.${ext}`));
+    }
+  }
+  const brainBak = path.join(dst, 'brain.bak');
+  if (fs.existsSync(brainBak)) {
+    fs.cpSync(brainBak, brainDir(root, uuid), { recursive: true });
+  }
+  return true;
+}
